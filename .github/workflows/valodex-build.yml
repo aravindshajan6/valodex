@@ -60,9 +60,44 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Ask to deploy (Telegram)
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT }}
         run: |
-          SHA="sha-$(echo ${{ github.sha }} | cut -c1-7)"
-          curl -s "https://api.telegram.org/bot${{ secrets.TG_TOKEN }}/sendMessage" \
-            --data-urlencode "chat_id=${{ secrets.TG_CHAT }}" \
-            --data-urlencode "text=🚀 valodex ${SHA} built - deploy to production?" \
-            --data-urlencode "reply_markup={\"inline_keyboard\":[[{\"text\":\"✅ Deploy\",\"callback_data\":\"dep:valodex:${SHA}\"},{\"text\":\"✖ Skip\",\"callback_data\":\"cn\"}]]}" >/dev/null
+          set -euo pipefail
+          if [ -z "${TG_TOKEN:-}" ] || [ -z "${TG_CHAT:-}" ]; then
+            echo "::error::TG_TOKEN or TG_CHAT is not set, so nobody will be asked to deploy."
+            exit 1
+          fi
+          SHA="sha-$(echo "${{ github.sha }}" | cut -c1-7)"
+
+          # Both of these go to curl as FILES. A curl config file ends a quoted
+          # value at the first unescaped quote, and reply_markup is JSON full of
+          # them - inline, it arrives truncated to "{" and the message turns up
+          # with no Deploy button at all.
+          printf '🚀 valodex %s built - deploy to production?' "$SHA" > text.txt
+          printf '{"inline_keyboard":[[{"text":"✅ Deploy","callback_data":"dep:valodex:%s"},{"text":"✖ Skip","callback_data":"cn"}]]}' "$SHA" > kb.json
+
+          # curl exits 0 on an HTTP 400, so its exit code alone would call a
+          # rejected message a success and leave this job green while nobody
+          # was asked anything. Check the status and Telegram's own "ok" field.
+          # The token goes in on stdin rather than argv.
+          # curl never creates reply.json if the connection itself fails, and
+          # reading a missing file would abort the step before it can say why.
+          : > reply.json
+          status=$(curl -sS -m 30 -o reply.json -w '%{http_code}' --config - <<CFG || true
+          url = "https://api.telegram.org/bot${TG_TOKEN}/sendMessage"
+          data-urlencode = "chat_id=${TG_CHAT}"
+          data-urlencode = "text@text.txt"
+          data-urlencode = "reply_markup@kb.json"
+          CFG
+          )
+          body=$(tr -d '\n' < reply.json 2>/dev/null | head -c 300 || true)
+          rm -f reply.json text.txt kb.json
+          [ -n "$status" ] || status=000
+          if [ "$status" = "200" ] && printf '%s' "$body" | grep -q '"ok":true'; then
+            echo "Deploy prompt delivered for $SHA."
+          else
+            echo "::error::Telegram did not accept the deploy prompt (HTTP $status): $body"
+            exit 1
+          fi

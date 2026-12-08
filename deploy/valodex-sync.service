@@ -2,8 +2,9 @@
 Description=valodex data sync (one-shot)
 After=network-online.target
 Wants=network-online.target
-# %n is this unit's full name, so the alerter knows what died.
-OnFailure=valodex-alert@%n.service
+# %N is this unit's name with the type suffix removed, so the instance reads
+# valodex-alert@valodex-sync.service rather than ...valodex-sync.service.service.
+OnFailure=valodex-alert@%N.service
 
 [Service]
 Type=oneshot

@@ -105,12 +105,16 @@ A sync that quietly stops working is the whole problem this section exists to so
 
 ```ini
 [Unit]
-OnFailure=valodex-alert@%n.service
+OnFailure=valodex-alert@%N.service
 ```
 
-systemd expands `%n` to the failing unit's own name, so one templated unit covers anything
-you point at it — add the same line to another service and it alerts for that too, no new
-files. `valodex-alert` reads `TG_TOKEN` and `TG_CHAT` from `/opt/valodex/.env` (the same two
+systemd expands `%N` to the failing unit's name with the type suffix removed, so the
+instance reads `valodex-alert@valodex-sync.service`. (`%n`, the more commonly quoted
+specifier, keeps the suffix and yields a doubled `valodex-sync.service.service` — valid, but
+confusing in `journalctl`.) One templated unit covers anything you point at it: add the same
+line to another service and it alerts for that too, no new files. The script normalises
+whatever name it is handed, so `%n`, `%N` and a hand-typed `valodex-sync` all behave the
+same. `valodex-alert` reads `TG_TOKEN` and `TG_CHAT` from `/opt/valodex/.env` (the same two
 names the build workflow uses as repo secrets) and sends the unit name, the host, the exit
 code, a plain-English reading of it from the table above, and the last twelve journal lines.
 
@@ -119,6 +123,10 @@ Two deliberate choices:
 - **It always exits 0.** An alerter that fails turns one failure into two and still tells
   nobody, so problems go to the journal instead. A missing token logs a line and stops; it
   does not mask the original failure.
+- **It does not trust curl's exit code.** `curl` returns 0 on an HTTP 400, so a rejected
+  message — wrong chat id, revoked token — would otherwise be logged as `alerted` and
+  believed. The status *and* Telegram's own `{"ok":...}` are both checked, and a refusal is
+  logged with Telegram's description of it.
 - **Nothing sensitive reaches the command line.** The token goes to curl in a config file on
   stdin and the message body via `--data-urlencode text@file`, so neither shows up in `ps`
   mid-request — and the log text needs no shell quoting or JSON escaping, which is what
