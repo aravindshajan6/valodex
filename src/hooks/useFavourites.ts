@@ -10,12 +10,12 @@ import { useCallback, useSyncExternalStore } from "react";
  * state that isn't really empty.
  */
 
-export type FavouriteKind = "agents" | "weapons" | "skins";
+export type FavouriteKind = "agents" | "weapons" | "skins" | "contracts";
 export type Favourites = Record<FavouriteKind, string[]>;
 
-export const FAVOURITE_KINDS: FavouriteKind[] = ["agents", "weapons", "skins"];
+export const FAVOURITE_KINDS: FavouriteKind[] = ["agents", "weapons", "skins", "contracts"];
 const KEY = "valodex:favourites";
-const EMPTY: Favourites = { agents: [], weapons: [], skins: [] };
+const EMPTY: Favourites = { agents: [], weapons: [], skins: [], contracts: [] };
 
 let cache: Favourites | null = null;
 const listeners = new Set<() => void>();
@@ -25,7 +25,7 @@ function parse(raw: string | null): Favourites {
   try {
     const data = JSON.parse(raw) as Partial<Record<FavouriteKind, unknown>>;
     const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
-    return { agents: list(data.agents), weapons: list(data.weapons), skins: list(data.skins) };
+    return { agents: list(data.agents), weapons: list(data.weapons), skins: list(data.skins), contracts: list(data.contracts) };
   } catch {
     return EMPTY;
   }
@@ -71,7 +71,7 @@ const noop = () => () => {};
 const serverEmpty = () => EMPTY;
 
 export function countFavourites(f: Favourites): number {
-  return f.agents.length + f.weapons.length + f.skins.length;
+  return FAVOURITE_KINDS.reduce((n, kind) => n + f[kind].length, 0);
 }
 
 /** True once the client has taken over from server HTML (same trick as `useWebGL`). */

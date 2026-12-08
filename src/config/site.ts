@@ -11,6 +11,7 @@ export const NAV_LINKS = [
   { href: "/maps", label: "Maps" },
   { href: "/skins", label: "Skins" },
   { href: "/bundles", label: "Bundles" },
+  { href: "/contracts", label: "Contracts" },
   { href: "/ranks", label: "Ranks" },
   { href: "/seasons", label: "Seasons" },
   { href: "/gamemodes", label: "Modes" },

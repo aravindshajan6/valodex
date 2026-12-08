@@ -7,6 +7,8 @@ import { RevealGroup } from "@/components/motion";
 import { Container, SectionHeading } from "@/components/ui";
 import { AgentCard } from "@/features/agents/AgentCard";
 import type { AgentCardData } from "@/features/agents/types";
+import { ContractCard } from "@/features/contracts/ContractCard";
+import type { ContractSummary } from "@/lib/queries/contracts";
 import type { BrowserSkin } from "@/features/skins/SkinBrowser";
 import { SkinCard, type SkinCardData } from "@/features/skins/SkinCard";
 import type { TierInfo } from "@/features/skins/tier";
@@ -19,12 +21,13 @@ type Props = {
   agents: AgentCardData[];
   weapons: WeaponSummary[];
   skins: BrowserSkin[];
+  contracts: ContractSummary[];
   tiers: TierInfo[];
   /** weapon slug -> localised name, for the skin card's caption. */
   weaponNames: Record<string, string>;
 };
 
-const PARAM: Record<FavouriteKind, string> = { agents: "a", weapons: "w", skins: "s" };
+const PARAM: Record<FavouriteKind, string> = { agents: "a", weapons: "w", skins: "s", contracts: "c" };
 
 const btn = "chamfer-sm inline-flex h-9 items-center gap-2 border px-3 font-mono text-[10px] uppercase tracking-[0.2em] outline-none transition-colors focus-visible:ring-1 focus-visible:ring-holo";
 const btnQuiet = cn(btn, "border-line text-bone-2 hover:border-bone-2 hover:text-bone");
@@ -36,7 +39,7 @@ const btnRed = cn(btn, "border-red/60 text-red hover:bg-red hover:text-ink");
  * catalogues the page shipped, and renders the same cards the browse pages use.
  * `?a=jett,raze&w=vandal&s=<uuid>` switches it into read-only "shared list" mode.
  */
-export function FavouritesBoard({ agents, weapons, skins, tiers, weaponNames }: Props) {
+export function FavouritesBoard({ agents, weapons, skins, contracts, tiers, weaponNames }: Props) {
   const { favourites, hydrated, remove, merge, clear } = useFavourites();
   const [shared, setShared] = useState<Favourites | null>(null);
   const [copied, setCopied] = useState(false);
@@ -46,6 +49,7 @@ export function FavouritesBoard({ agents, weapons, skins, tiers, weaponNames }: 
   const agentByUuid = useMemo(() => new Map(agents.map((a) => [a.uuid, a])), [agents]);
   const weaponByUuid = useMemo(() => new Map(weapons.map((w) => [w.uuid, w])), [weapons]);
   const skinByUuid = useMemo(() => new Map(skins.map((s) => [s.uuid, s])), [skins]);
+  const contractByUuid = useMemo(() => new Map(contracts.map((c) => [c.uuid, c])), [contracts]);
   const tierByName = useMemo(() => new Map(tiers.map((t) => [t.devName, t])), [tiers]);
 
   // Shared links carry slugs for agents/weapons (short, readable) and UUIDs for skins
@@ -53,6 +57,7 @@ export function FavouritesBoard({ agents, weapons, skins, tiers, weaponNames }: 
   useEffect(() => {
     const agentBySlug = new Map(agents.map((a) => [a.slug, a.uuid]));
     const weaponBySlug = new Map(weapons.map((w) => [w.slug, w.uuid]));
+    const contractBySlug = new Map(contracts.map((c) => [c.slug, c.uuid]));
     const applyUrl = () => {
       const params = new URLSearchParams(window.location.search);
       const list = (k: string) => (params.get(k) ?? "").split(",").map((x) => x.trim()).filter(Boolean);
@@ -60,6 +65,7 @@ export function FavouritesBoard({ agents, weapons, skins, tiers, weaponNames }: 
         agents: list(PARAM.agents).map((s) => agentBySlug.get(s)).filter((x): x is string => Boolean(x)),
         weapons: list(PARAM.weapons).map((s) => weaponBySlug.get(s)).filter((x): x is string => Boolean(x)),
         skins: list(PARAM.skins).filter((id) => skinByUuid.has(id)),
+        contracts: list(PARAM.contracts).map((s) => contractBySlug.get(s)).filter((x): x is string => Boolean(x)),
       };
       setShared(countFavourites(next) ? next : null);
       setSaved(null);
@@ -67,7 +73,7 @@ export function FavouritesBoard({ agents, weapons, skins, tiers, weaponNames }: 
     applyUrl();
     window.addEventListener("popstate", applyUrl);
     return () => window.removeEventListener("popstate", applyUrl);
-  }, [agents, weapons, skinByUuid]);
+  }, [agents, weapons, contracts, skinByUuid]);
 
   const active = shared ?? favourites;
   const isShared = shared !== null;
@@ -86,7 +92,8 @@ export function FavouritesBoard({ agents, weapons, skins, tiers, weaponNames }: 
       tier: tierByName.get(s.tier) ?? null,
       hasVideo: s.hasVideo,
     }));
-  const total = resolvedAgents.length + resolvedWeapons.length + resolvedSkins.length;
+  const resolvedContracts = active.contracts.map((id) => contractByUuid.get(id)).filter((x): x is ContractSummary => Boolean(x));
+  const total = resolvedAgents.length + resolvedWeapons.length + resolvedSkins.length + resolvedContracts.length;
 
   // IDs we stored that no longer resolve (an item vanished from the API).
   const missing = useMemo(() => {
@@ -94,18 +101,21 @@ export function FavouritesBoard({ agents, weapons, skins, tiers, weaponNames }: 
       agents: (id) => agentByUuid.has(id),
       weapons: (id) => weaponByUuid.has(id),
       skins: (id) => skinByUuid.has(id),
+      contracts: (id) => contractByUuid.has(id),
     };
     return FAVOURITE_KINDS.flatMap((kind) => favourites[kind].filter((id) => !lookup[kind](id)).map((id) => ({ kind, id })));
-  }, [favourites, agentByUuid, weaponByUuid, skinByUuid]);
+  }, [favourites, agentByUuid, weaponByUuid, skinByUuid, contractByUuid]);
 
   const shareUrl = () => {
     const params = new URLSearchParams();
     const a = favourites.agents.map((id) => agentByUuid.get(id)?.slug).filter(Boolean).join(",");
     const w = favourites.weapons.map((id) => weaponByUuid.get(id)?.slug).filter(Boolean).join(",");
     const s = favourites.skins.filter((id) => skinByUuid.has(id)).join(",");
+    const c = favourites.contracts.map((id) => contractByUuid.get(id)?.slug).filter(Boolean).join(",");
     if (a) params.set(PARAM.agents, a);
     if (w) params.set(PARAM.weapons, w);
     if (s) params.set(PARAM.skins, s);
+    if (c) params.set(PARAM.contracts, c);
     return `${window.location.origin}/favourites?${params.toString()}`;
   };
 
@@ -164,7 +174,8 @@ export function FavouritesBoard({ agents, weapons, skins, tiers, weaponNames }: 
             ) : (
               <>
                 <span className="text-bone">{resolvedAgents.length}</span> agents · <span className="text-bone">{resolvedWeapons.length}</span> weapons ·{" "}
-                <span className="text-bone">{resolvedSkins.length}</span> skins
+                <span className="text-bone">{resolvedSkins.length}</span> skins ·{" "}
+                <span className="text-bone">{resolvedContracts.length}</span> contracts
               </>
             )}
           </p>
@@ -251,6 +262,17 @@ export function FavouritesBoard({ agents, weapons, skins, tiers, weaponNames }: 
                 </Grid>
               </Section>
             )}
+            {resolvedContracts.length > 0 && (
+              <Section eyebrow="04 / Contracts" title="Contracts" count={resolvedContracts.length}>
+                <Grid ids={resolvedContracts.map((c) => c.uuid)} className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
+                  {resolvedContracts.map((c, i) => (
+                    <li key={c.uuid} data-fav={c.uuid}>
+                      <ContractCard contract={c} priority={i < 4} />
+                    </li>
+                  ))}
+                </Grid>
+              </Section>
+            )}
           </div>
         )}
       </Container>
@@ -304,6 +326,7 @@ function EmptyState() {
     { href: "/agents", label: "Agents", hint: "Star the operatives you main" },
     { href: "/weapons", label: "Weapons", hint: "Keep your buy-round picks handy" },
     { href: "/skins", label: "Skins", hint: "Build a wishlist for the next sale" },
+    { href: "/contracts", label: "Contracts", hint: "Track the passes you're grinding" },
   ];
   return (
     <RevealGroup className="pt-16">
@@ -314,10 +337,10 @@ function EmptyState() {
         </svg>
         <p className="display relative mt-4 text-4xl text-bone sm:text-5xl">Nothing starred yet</p>
         <p className="relative mx-auto mt-3 max-w-md text-sm text-bone-2">
-          Hit the <span className="text-gold">★</span> on any agent, weapon or skin card and it lands here. Everything stays in this browser — nothing to sign up for.
+          Hit the <span className="text-gold">★</span> on any agent, weapon, skin or contract card and it lands here. Everything stays in this browser — nothing to sign up for.
         </p>
       </div>
-      <div className="mt-6 grid gap-3 sm:grid-cols-3">
+      <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {links.map((l) => (
           <Link
             key={l.href}
