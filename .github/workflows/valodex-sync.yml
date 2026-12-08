@@ -1,0 +1,139 @@
+# Manual data refresh for the LIVE site — a button, not a schedule.
+#
+# The recurring refresh is owned by valodex-sync.timer on the server (see
+# deploy/ and docs/DATA.md): it costs no Actions minutes and does not stop when
+# the repo goes quiet, which GitHub's scheduled workflows do after 60 days.
+#
+# This workflow exists for the cases the timer does not cover: forcing a re-sync
+# without SSH, re-syncing one step after a schema change, or checking the
+# endpoint from outside the server. It calls the app's own /api/sync, which runs
+# the same runSync() the CLI does and then revalidates the ISR cache. Nothing is
+# rebuilt or redeployed.
+#
+# Requires:
+#   - repo secret SYNC_SECRET  — must match SYNC_SECRET in /opt/valodex/.env
+#   - repo variable VALODEX_SITE_URL (optional; defaults to the production host)
+name: valodex data sync
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Re-sync even when the upstream manifest is unchanged"
+        type: boolean
+        default: false
+      only:
+        description: "Comma-separated steps (e.g. weapons,maps). Blank = everything."
+        type: string
+        default: ""
+
+# A sync is a full replace per step; never let two overlap.
+concurrency:
+  group: valodex-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Call /api/sync
+        id: sync
+        env:
+          SITE: ${{ vars.VALODEX_SITE_URL || 'https://valodex.sapper.top' }}
+          SECRET: ${{ secrets.SYNC_SECRET }}
+          FORCE: ${{ inputs.force }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${SECRET:-}" ]; then
+            echo "::error::Repo secret SYNC_SECRET is not set — add it (same value as the server's container env)."
+            exit 1
+          fi
+
+          query=""
+          if [ "${FORCE:-false}" = "true" ]; then
+            query="force=1"
+          fi
+          if [ -n "${ONLY:-}" ]; then
+            query="${query:+${query}&}only=${ONLY}"
+          fi
+
+          url="${SITE%/}/api/sync${query:+?$query}"
+          echo "POST ${url}"
+
+          # --retry covers a restarting container / transient 5xx. The endpoint is
+          # version-gated, so a retried call that already succeeded is a cheap no-op.
+          code=$(curl -sS -X POST "$url" \
+            -H "Authorization: Bearer ${SECRET}" \
+            --max-time 600 \
+            --retry 3 --retry-delay 20 --retry-connrefused \
+            -o response.json -w '%{http_code}' || echo 000)
+
+          echo "HTTP ${code}"
+
+          if [ "$code" != "200" ]; then
+            echo "::error::Sync failed with HTTP ${code}"
+            {
+              echo "### ❌ Valodex sync failed"
+              echo ""
+              echo "\`HTTP ${code}\` from \`${url%%\?*}\`"
+              echo ""
+              case "$code" in
+                503) echo "**SYNC_SECRET is not configured on the server.** The endpoint fails closed; set it in the container env and restart." ;;
+                401) echo "**Token rejected.** The repo secret and the server's \`SYNC_SECRET\` do not match." ;;
+                409) echo "A sync was already running. Harmless — the next scheduled run will pick it up." ;;
+                000) echo "The host could not be reached at all." ;;
+              esac
+              echo ""
+              echo '```json'
+              head -c 2000 response.json 2>/dev/null || echo "(no response body)"
+              echo ""
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          status=$(jq -r '.status // "unknown"' response.json)
+          rows=$(jq -r '.rows // 0' response.json)
+          ms=$(jq -r '.ms // 0' response.json)
+          version=$(jq -r '.version.version // "?"' response.json)
+          branch=$(jq -r '.version.branch // "?"' response.json)
+
+          echo "status=${status}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+          {
+            if [ "$status" = "skipped" ]; then
+              echo "### ⏭️ Valodex already up to date"
+              echo ""
+              echo "Upstream manifest unchanged — nothing written. (\`${branch}\` ${version})"
+            else
+              echo "### ✅ Valodex synced"
+              echo ""
+              echo "- Upstream: \`${branch}\` **${version}**"
+              echo "- Rows written: **${rows}**"
+              echo "- Took: **${ms} ms**"
+              echo ""
+              echo "| step | rows | ms |"
+              echo "|---|---:|---:|"
+              jq -r '.steps[]? | "| \(.label) | \(.rows) | \(.ms) |"' response.json
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Alert on failure (Telegram)
+        if: failure()
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TG_TOKEN:-}" ] || [ -z "${TG_CHAT:-}" ]; then
+            echo "Telegram secrets absent — skipping alert."
+            exit 0
+          fi
+          curl -sS "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+            --form-string "chat_id=${TG_CHAT}" \
+            --form-string "text=⚠️ valodex data sync failed — ${RUN_URL}" >/dev/null
