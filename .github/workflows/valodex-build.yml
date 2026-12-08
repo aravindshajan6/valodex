@@ -54,50 +54,46 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
 
-  notify:
+  # Auto-deploy (owner, 2026-12-08): the gate moved from a Telegram tap to a
+  # restricted key. The key can only run `deploy sha-<hex>` on /opt/valodex
+  # (forced command /usr/local/bin/app-deploy valodex), so a compromised
+  # workflow cannot touch another app or a shell.
+  deploy:
+    name: Deploy to sapper
     needs: build
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - name: Ask to deploy (Telegram)
+      - name: Deploy and verify
         env:
+          KEY: ${{ secrets.AUTO_DEPLOY_KEY }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT: ${{ secrets.TG_CHAT }}
         run: |
           set -euo pipefail
-          if [ -z "${TG_TOKEN:-}" ] || [ -z "${TG_CHAT:-}" ]; then
-            echo "::error::TG_TOKEN or TG_CHAT is not set, so nobody will be asked to deploy."
-            exit 1
-          fi
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy; chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts; chmod 600 ~/.ssh/known_hosts
           SHA="sha-$(echo "${{ github.sha }}" | cut -c1-7)"
 
-          # Both of these go to curl as FILES. A curl config file ends a quoted
-          # value at the first unescaped quote, and reply_markup is JSON full of
-          # them - inline, it arrives truncated to "{" and the message turns up
-          # with no Deploy button at all.
-          printf '🚀 valodex %s built - deploy to production?' "$SHA" > text.txt
-          printf '{"inline_keyboard":[[{"text":"✅ Deploy","callback_data":"dep:valodex:%s"},{"text":"✖ Skip","callback_data":"cn"}]]}' "$SHA" > kb.json
+          ssh -i ~/.ssh/deploy -o BatchMode=yes -o StrictHostKeyChecking=yes \
+              -o ConnectTimeout=15 "root@${HOST}" "deploy ${SHA}"
 
-          # curl exits 0 on an HTTP 400, so its exit code alone would call a
-          # rejected message a success and leave this job green while nobody
-          # was asked anything. Check the status and Telegram's own "ok" field.
-          # The token goes in on stdin rather than argv.
-          # curl never creates reply.json if the connection itself fails, and
-          # reading a missing file would abort the step before it can say why.
-          : > reply.json
-          status=$(curl -sS -m 30 -o reply.json -w '%{http_code}' --config - <<CFG || true
+          for i in $(seq 1 12); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -m 20 https://valodex.sapper.top/ || true)
+            [ "$code" = "200" ] && break
+            sleep 5
+          done
+          [ "$code" = "200" ] || { echo "::error::valodex did not answer 200 after deploy (got $code)"; exit 1; }
+
+          if [ -n "${TG_TOKEN:-}" ] && [ -n "${TG_CHAT:-}" ]; then
+            printf '\342\234\205 valodex deployed %s' "$SHA" > t.txt
+            curl -s -m 20 --config - >/dev/null <<CFG || true
           url = "https://api.telegram.org/bot${TG_TOKEN}/sendMessage"
           data-urlencode = "chat_id=${TG_CHAT}"
-          data-urlencode = "text@text.txt"
-          data-urlencode = "reply_markup@kb.json"
+          data-urlencode = "text@t.txt"
           CFG
-          )
-          body=$(tr -d '\n' < reply.json 2>/dev/null | head -c 300 || true)
-          rm -f reply.json text.txt kb.json
-          [ -n "$status" ] || status=000
-          if [ "$status" = "200" ] && printf '%s' "$body" | grep -q '"ok":true'; then
-            echo "Deploy prompt delivered for $SHA."
-          else
-            echo "::error::Telegram did not accept the deploy prompt (HTTP $status): $body"
-            exit 1
+            rm -f t.txt
           fi
