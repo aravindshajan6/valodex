@@ -16,7 +16,13 @@
 # reported to the journal and swallowed.
 set -u
 
-unit=${1:-unknown.service}
+# %N drops the ".service" suffix, %n keeps it, and a human may type either.
+# An older install using %n also yields a doubled "…service.service", so strip
+# repeats: normalise to a bare name for matching and a full one for display.
+# Any of those forms must still produce the same message and the same hints.
+unit=${1:-unknown}
+while [ "$unit" != "${unit%.service}" ]; do unit=${unit%.service}; done
+unit_full="$unit.service"
 host=$(uname -n 2>/dev/null || echo "?")
 
 note() { echo "$(date -Is) valodex-alert: $*"; }
@@ -27,18 +33,18 @@ note() { echo "$(date -Is) valodex-alert: $*"; }
 [ -n "${TG_CHAT:-}" ] || TG_CHAT=$(grep -m1 '^TG_CHAT=' /opt/valodex/.env 2>/dev/null | cut -d= -f2- || true)
 
 if [ -z "${TG_TOKEN:-}" ] || [ -z "${TG_CHAT:-}" ]; then
-  note "TG_TOKEN or TG_CHAT is unset - cannot alert for $unit (set both in /opt/valodex/.env)"
+  note "TG_TOKEN or TG_CHAT is unset - cannot alert for $unit_full (set both in /opt/valodex/.env)"
   exit 0
 fi
 
-result=$(systemctl show -p Result --value "$unit" 2>/dev/null || true)
-code=$(systemctl show -p ExecMainStatus --value "$unit" 2>/dev/null || true)
+result=$(systemctl show -p Result --value "$unit_full" 2>/dev/null || true)
+code=$(systemctl show -p ExecMainStatus --value "$unit_full" 2>/dev/null || true)
 
 # valodex-sync's exit codes are documented in valodex-sync.sh; translating them
 # here is the difference between a useful phone notification and a shrug.
 hint=""
 case "$unit" in
-  valodex-sync.service)
+  valodex-sync)
     case "$code" in
       2) hint="SYNC_SECRET rejected - the server and the caller disagree" ;;
       3) hint="the container has no SYNC_SECRET set, so it is failing closed" ;;
@@ -53,24 +59,38 @@ msg=$(mktemp) || { note "mktemp failed"; exit 0; }
 trap 'rm -f "$msg"' EXIT
 
 {
-  printf '\360\237\232\250 %s FAILED on %s\n' "$unit" "$host"
+  printf '\360\237\232\250 %s FAILED on %s\n' "$unit_full" "$host"
   printf 'result=%s exit=%s\n' "${result:-?}" "${code:-?}"
   [ -n "$hint" ] && printf '\n%s\n' "$hint"
   printf '\nLast log lines:\n'
-  journalctl -u "$unit" -n 12 --no-pager -o cat 2>/dev/null | tail -c 2500 || echo "(journal unavailable)"
+  journalctl -u "$unit_full" -n 12 --no-pager -o cat 2>/dev/null | tail -c 2500 || echo "(journal unavailable)"
 } > "$msg" 2>/dev/null || true
 
 # `--config -` keeps the token off the command line; the heredoc is stdin, and
 # the message comes from a file, so the two never collide.
-if curl -sS -m 30 --config - <<CFG >/dev/null
+#
+# curl exits 0 on an HTTP 400, so its exit code alone would call a rejected
+# message a success - exactly the silent failure this script exists to prevent.
+# Check the status AND Telegram's own {"ok":...} before claiming anything.
+reply=$(mktemp) || { note "mktemp failed"; exit 0; }
+trap 'rm -f "$msg" "$reply"' EXIT
+
+status=$(curl -sS -m 30 -o "$reply" -w '%{http_code}' --config - <<CFG
 url = "https://api.telegram.org/bot${TG_TOKEN}/sendMessage"
 data-urlencode = "chat_id=${TG_CHAT}"
 data-urlencode = "text@${msg}"
 CFG
-then
-  note "alerted for $unit (result=${result:-?} exit=${code:-?})"
-else
-  note "could not reach Telegram to alert for $unit"
-fi
+) || status=000
+
+body=$(tr -d '\n' < "$reply" 2>/dev/null | head -c 300)
+case "$status" in
+  200)
+    case "$body" in
+      *'"ok":true'*) note "alerted for $unit_full (result=${result:-?} exit=${code:-?})" ;;
+      *) note "Telegram accepted the request but rejected the message: $body" ;;
+    esac ;;
+  000) note "could not reach Telegram to alert for $unit_full" ;;
+  *)   note "Telegram refused the alert for $unit_full (HTTP $status): $body" ;;
+esac
 
 exit 0
