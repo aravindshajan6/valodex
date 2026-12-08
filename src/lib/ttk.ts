@@ -4,13 +4,19 @@
  *
  * The model (quoted verbatim by the UI):
  *
- * - Target: 100 health. Armor: none 0 / light 25 / heavy 50 / regen 25.
- *   The Regen shield absorbs exactly like Light; its regeneration is ignored
- *   inside a single burst.
- * - Armor absorbs 66% of every hit until it is depleted. Whatever the armor
- *   cannot absorb — because it has less than 66% of the hit left — spills into
- *   health:
- *       toArmor  = min(armor, damage × 0.66)
+ * - Target: 100 health. Armor pool: none 0 / light 25 / heavy 50 / regen 25.
+ * - Absorption is PER ARMOR TYPE, quoting the game's own `gear` records:
+ *       Light Armor   "Absorbs 66% of total damage taken. Breaks after it has absorbed 25 damage."
+ *       Heavy Armor   "Absorbs 66% of total damage taken. Breaks after it has absorbed 50 damage."
+ *       Regen Shield  "Absorbs 100% of total damage taken. ... total regeneration pool of 50."
+ *   The Regen shield therefore soaks the WHOLE hit until its 25 is gone, not
+ *   66% of it, which makes it strictly better than Light against anything
+ *   landing under ~38 damage. Its regeneration (a 50 pool spread across the
+ *   round) is ignored inside a single burst. The API states the absorption and
+ *   the pool but not the instantaneous shield value; 25 is the in-game figure.
+ * - Whatever the armor cannot absorb — because it has less of the hit left than
+ *   its absorption rate would take — spills into health:
+ *       toArmor  = min(armor, damage × absorb)
  *       toHealth = damage − toArmor
  * - Rounding: NONE inside the simulation. Every value stays a float and a target
  *   is dead when health ≤ 1e-6 (the epsilon guards float fuzz such as
@@ -41,7 +47,12 @@ export type DamageRange = {
 };
 
 export const PLAYER_HEALTH = 100;
-export const ARMOR_ABSORB = 0.66;
+/**
+ * Share of each hit the armor soaks while it still has points left. Light and
+ * Heavy take 66%; the Regen shield takes 100%. Straight from the `gear` records
+ * — see the header comment.
+ */
+export const ARMOR_ABSORB: Record<ArmorType, number> = { none: 0, light: 0.66, heavy: 0.66, regen: 1 };
 export const ARMOR_HP: Record<ArmorType, number> = { none: 0, light: 25, heavy: 50, regen: 25 };
 export const ARMOR_LABELS: Record<ArmorType, string> = { none: "No armor", light: "Light 25", heavy: "Heavy 50", regen: "Regen 25" };
 export const HIT_LOCATIONS: readonly HitLocation[] = ["head", "body", "leg"] as const;
@@ -126,9 +137,13 @@ export function locationForShot(profile: HitProfile, index: number): HitLocation
   return profile;
 }
 
-/** Apply one hit; see the armor rule in the header comment. */
-export function applyHit(health: number, armor: number, damage: number) {
-  const toArmor = Math.min(Math.max(0, armor), damage * ARMOR_ABSORB);
+/**
+ * Apply one hit; see the armor rule in the header comment. `absorb` is the share
+ * of the hit the armor soaks (0.66 for Light/Heavy, 1 for the Regen shield) —
+ * pass it from `ARMOR_ABSORB`, since it is not the same for every armor type.
+ */
+export function applyHit(health: number, armor: number, damage: number, absorb: number) {
+  const toArmor = Math.min(Math.max(0, armor), damage * absorb);
   const toHealth = damage - toArmor;
   return { toArmor, toHealth, health: health - toHealth, armor: armor - toArmor };
 }
@@ -158,6 +173,7 @@ export function computeTtk(weapon: TtkWeaponInput, opts: TtkOptions): TtkResult 
 
   let health = PLAYER_HEALTH;
   let armor = ARMOR_HP[opts.armor];
+  const absorb = ARMOR_ABSORB[opts.armor];
   const timeline: TtkShot[] = [];
   let lethal = false;
 
@@ -165,7 +181,7 @@ export function computeTtk(weapon: TtkWeaponInput, opts: TtkOptions): TtkResult 
     const location = locationForShot(opts.profile, i);
     const raw = damagePerHit[location];
     if (raw <= 0) break;
-    const hit = applyHit(health, armor, raw);
+    const hit = applyHit(health, armor, raw, absorb);
     health = hit.health;
     armor = hit.armor;
     timeline.push({
@@ -197,7 +213,7 @@ export function computeTtk(weapon: TtkWeaponInput, opts: TtkOptions): TtkResult 
     const spun = weapon.adsFireRate ? ` (spins up to ${weapon.adsFireRate.toFixed(1)}/s after sustained fire)` : "";
     notes.push(`Uses the base fire rate of ${fireRate.toFixed(2)} rounds/s${spun}.`);
   }
-  if (opts.armor === "regen") notes.push("Regen shield modelled like Light (25); regeneration is ignored within a burst.");
+  if (opts.armor === "regen") notes.push("Regen shield soaks 100% of each hit until its 25 is gone, where Light soaks 66% — that changes the per-shot split, not the shot count. Regeneration (a 50 pool across the round) is ignored within a burst.");
   if (shotsToKill != null && !withinMagazine && mag) notes.push(`Needs ${magazinesNeeded} magazines of ${mag}; reload time is added in the with-reloads figure.`);
   if (!lethal) notes.push("Not lethal within the simulated shot cap.");
 

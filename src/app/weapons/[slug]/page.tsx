@@ -168,7 +168,7 @@ export default async function WeaponPage({ params }: Params) {
                   <Panel className="p-6">
                     <div data-reveal className="mb-3 font-mono text-[11px] uppercase tracking-[0.3em] text-mute">Reading the chart</div>
                     <p data-reveal className="text-sm leading-relaxed text-bone-2">
-                      Reference lines mark 100 HP (unarmored) and 150 HP (heavy armor). Where a line sits above them, that hit is a one-shot. Armor absorbs 66% of a hit until it is gone — see the{" "}
+                      Reference lines mark 100 HP (unarmored) and 150 HP (heavy armor). Where a line sits above them, that hit is a one-shot. Light and heavy armor absorb 66% of a hit until they break, the regen shield 100% — see the{" "}
                       <Link href={`/tools/ttk?w=${w.slug}`} className="text-holo underline-offset-4 hover:underline">TTK calculator</Link> for the full model.
                     </p>
                   </Panel>

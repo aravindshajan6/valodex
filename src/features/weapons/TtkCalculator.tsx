@@ -459,7 +459,8 @@ export function TtkCalculator({ weapons, initialSlugs }: { weapons: WeaponSummar
       <section className="chamfer border border-line bg-ink-2 p-5 text-sm leading-relaxed text-bone-2 sm:p-6">
         <div className="mb-2 font-mono text-[10px] uppercase tracking-[0.3em] text-mute">The model</div>
         <p>
-          Targets have {PLAYER_HEALTH} HP plus armor (light 25, heavy 50, regen 25 — regen absorbs like light). Armor soaks 66% of each hit until it is gone; whatever it cannot soak goes to health. No rounding is applied inside the simulation — values stay fractional exactly as the game tracks them, and the target dies at 0 HP. TTK is
+          Targets have {PLAYER_HEALTH} HP plus armor: light 25, heavy 50, regen 25. Light and heavy soak 66% of each hit until they break; the regen shield soaks 100%. Whatever the armor cannot soak goes to health — so a kill needs {PLAYER_HEALTH} damage plus the armor pool either way, and the absorption rate changes the
+          per-shot split in the shot log rather than the shot count. No rounding is applied inside the simulation — values stay fractional exactly as the game tracks them, and the target dies at 0 HP. TTK is
           measured from the first shot ({"(shots − 1) ÷ fire rate"}), so a one-shot kill is 0 ms. Shotguns count every pellet landing. Spin-up weapons use their base fire rate.
         </p>
       </section>
