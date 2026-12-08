@@ -152,8 +152,26 @@ than allowed to delete each other's rows.
 
 ## TTK model
 
-Implemented in `src/lib/ttk.ts`. 100 HP plus armor (light 25, heavy 50, regen 25 — regen absorbs
-like light). Each hit: `toArmor = min(armor, damage × 0.66)`, the remainder goes to health.
+Implemented in `src/lib/ttk.ts`. 100 HP plus an armor pool: light 25, heavy 50, regen 25.
+
+Absorption is **per armor type**, quoted from the game's own `gear` records:
+
+| armor | absorbs | pool |
+|---|---|---|
+| Light Armor | 66% of each hit | breaks after 25 damage absorbed |
+| Heavy Armor | 66% of each hit | breaks after 50 damage absorbed |
+| Regen Shield | **100%** of each hit | 50 regeneration pool across the round |
+
+Each hit: `toArmor = min(armor, damage × absorb)`, the remainder goes to health.
+
+Worth knowing: the absorption **rate does not change shots-to-kill or TTK**. The armor pool
+always empties before health reaches 0, so the damage a kill requires is `100 + pool`
+whatever the rate — the rate only changes the per-shot split shown in the shot log. Regen and
+light therefore kill in the same number of shots, and differ only in how the first hit or two
+are divided between shield and health. (The API gives the absorption and the regeneration
+pool but not the instantaneous shield value; 25 is the in-game figure, and regeneration is
+ignored inside a single burst.)
+
 No rounding inside the simulation — the game tracks fractional damage and only rounds for
 display. `TTK = (shots − 1) / fireRate`, so a one-shot kill is 0 ms. Shotguns assume every
 pellet lands. Spin-up weapons (Odin, Ares) use their base fire rate, with a note in the UI.
