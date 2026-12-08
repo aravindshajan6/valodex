@@ -40,11 +40,22 @@ fi
 result=$(systemctl show -p Result --value "$unit_full" 2>/dev/null || true)
 code=$(systemctl show -p ExecMainStatus --value "$unit_full" 2>/dev/null || true)
 
+# Started by hand (`systemctl start valodex-alert@…`) the watched unit is
+# usually fine, and shouting FAILED at a healthy unit is how you teach someone
+# to ignore these messages. Only "success" and "no result yet" are treated as a
+# manual check: anything else — including a Result this script has never heard
+# of — still reads as a failure, because mislabelling a real failure as a test
+# is the far worse mistake.
+case "${result:-}" in
+  success|"") kind="test" ;;
+  *)          kind="failure" ;;
+esac
+
 # valodex-sync's exit codes are documented in valodex-sync.sh; translating them
 # here is the difference between a useful phone notification and a shrug.
 hint=""
-case "$unit" in
-  valodex-sync)
+case "$unit:$kind" in
+  valodex-sync:failure)
     case "$code" in
       2) hint="SYNC_SECRET rejected - the server and the caller disagree" ;;
       3) hint="the container has no SYNC_SECRET set, so it is failing closed" ;;
@@ -59,8 +70,15 @@ msg=$(mktemp) || { note "mktemp failed"; exit 0; }
 trap 'rm -f "$msg"' EXIT
 
 {
-  printf '\360\237\232\250 %s FAILED on %s\n' "$unit_full" "$host"
-  printf 'result=%s exit=%s\n' "${result:-?}" "${code:-?}"
+  if [ "$kind" = "failure" ]; then
+    printf '\360\237\232\250 %s FAILED on %s\n' "$unit_full" "$host"
+    printf 'result=%s exit=%s\n' "${result:-?}" "${code:-?}"
+  else
+    # \360\237\224\216 = magnifying glass; deliberately not the siren, so a test
+    # is distinguishable from a real alert at a glance on a phone.
+    printf '\360\237\224\216 %s - test alert from %s\n' "$unit_full" "$host"
+    printf 'the unit is currently fine (result=%s exit=%s)\n' "${result:-none yet}" "${code:-?}"
+  fi
   [ -n "$hint" ] && printf '\n%s\n' "$hint"
   printf '\nLast log lines:\n'
   journalctl -u "$unit_full" -n 12 --no-pager -o cat 2>/dev/null | tail -c 2500 || echo "(journal unavailable)"
@@ -86,7 +104,7 @@ body=$(tr -d '\n' < "$reply" 2>/dev/null | head -c 300)
 case "$status" in
   200)
     case "$body" in
-      *'"ok":true'*) note "alerted for $unit_full (result=${result:-?} exit=${code:-?})" ;;
+      *'"ok":true'*) note "$kind alert sent for $unit_full (result=${result:-?} exit=${code:-?})" ;;
       *) note "Telegram accepted the request but rejected the message: $body" ;;
     esac ;;
   000) note "could not reach Telegram to alert for $unit_full" ;;

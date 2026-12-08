@@ -123,6 +123,11 @@ Two deliberate choices:
 - **It always exits 0.** An alerter that fails turns one failure into two and still tells
   nobody, so problems go to the journal instead. A missing token logs a line and stops; it
   does not mask the original failure.
+- **It tells a test from a failure.** Started by hand the watched unit is usually fine, and
+  shouting FAILED at a healthy unit is how you teach someone to ignore these messages. Only
+  `Result=success` (or none yet) is treated as a test; any other result — including one the
+  script has never heard of, like `oom-kill` — still reads as a failure, since mislabelling a
+  real failure as a test is the worse mistake.
 - **It does not trust curl's exit code.** `curl` returns 0 on an HTTP 400, so a rejected
   message — wrong chat id, revoked token — would otherwise be logged as `alerted` and
   believed. The status *and* Telegram's own `{"ok":...}` are both checked, and a refusal is
@@ -135,7 +140,9 @@ Two deliberate choices:
 Test it without breaking anything:
 
 ```bash
-# 1. the alert path itself — sends a real message about the last sync run
+# 1. the alert path itself — sends a real message about the last sync run.
+#    If the unit is healthy this arrives as "🔎 … test alert", not "🚨 … FAILED":
+#    the alerter reads the unit's Result and only cries wolf when there is one.
 sudo systemctl start valodex-alert@valodex-sync.service
 journalctl -u valodex-alert@valodex-sync.service -n 10 --no-pager
 
