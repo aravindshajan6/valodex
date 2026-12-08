@@ -1,0 +1,16 @@
+[Unit]
+Description=valodex data sync (one-shot)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# The secret lives in exactly one file, the one the deploy reads.
+EnvironmentFile=/opt/valodex/.env
+ExecStart=/usr/local/bin/valodex-sync
+TimeoutStartSec=15min
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
