@@ -9,7 +9,15 @@
 #             5 no response | 6 unexpected status
 set -eu
 URL=${VALODEX_SYNC_URL:-https://valodex.sapper.top/api/sync}
-: "${SYNC_SECRET:?SYNC_SECRET is not set (EnvironmentFile=/opt/valodex/.env)}"
+# The app skips when its stored manifest already matches upstream. --force re-runs the
+# full upsert anyway (13k rows, ~7 s); the timer never forces.
+FORCE=""; [ "${1:-}" = "--force" ] && { FORCE="?force=1"; URL="$URL$FORCE"; }
+# Under systemd the EnvironmentFile provides it; a manual run reads the same file.
+if [ -z "${SYNC_SECRET:-}" ]; then
+  SYNC_SECRET=$(grep -m1 '^SYNC_SECRET=' /opt/valodex/.env 2>/dev/null | cut -d= -f2- || true)
+fi
+: "${SYNC_SECRET:?SYNC_SECRET is not set (looked in /opt/valodex/.env)}"
+export SYNC_SECRET
 
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT

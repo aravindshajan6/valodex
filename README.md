@@ -20,7 +20,8 @@ npm run dev                 # http://localhost:3000
 `npm run sync` is version-gated: it records the upstream `manifestId` and skips if nothing changed. Use `-- --force` to re-run, or `-- --only=weapons,maps` for a subset.
 
 Data on the live site is kept fresh by a systemd timer on the server (`deploy/valodex-sync.*`), which calls
-the app's own `POST /api/sync` four times a day — no rebuild, no redeploy. `.github/workflows/valodex-sync.yml`
+the app's own `POST /api/sync` once a day — no rebuild, no redeploy. A failed run alerts over
+Telegram (`OnFailure=valodex-alert@%n.service`). `.github/workflows/valodex-sync.yml`
 is the same call as a manual button for when you don't want to SSH. Both need `SYNC_SECRET`. See
 [docs/DATA.md](./docs/DATA.md#keeping-it-fresh).
 
