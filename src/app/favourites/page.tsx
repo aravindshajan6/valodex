@@ -7,6 +7,7 @@ import { hexColor, type TierInfo } from "@/features/skins/tier";
 import { toWeaponSummary } from "@/features/weapons/serialize";
 import { t } from "@/lib/i18n";
 import { listPlayableAgents } from "@/lib/queries/agents";
+import { listContracts } from "@/lib/queries/contracts";
 import { listBrowsableSkins, listContentTiers, listWeaponsWithSkinCounts } from "@/lib/queries/skins";
 import { countSkinsByWeapon, listWeapons } from "@/lib/queries/weapons";
 
@@ -14,7 +15,7 @@ export const revalidate = 3600;
 
 export const metadata: Metadata = {
   title: "Favourites",
-  description: "Your starred agents, weapons and skins — saved in this browser, shareable by link.",
+  description: "Your starred agents, weapons, skins and contracts — saved in this browser, shareable by link.",
   // Personal to each browser; nothing for a crawler to index.
   robots: { index: false, follow: true },
 };
@@ -25,13 +26,15 @@ export const metadata: Metadata = {
  * against them after hydration. Same payload shape the /skins browser already sends.
  */
 export default async function FavouritesPage() {
-  const [agentRows, weaponRows, skinCounts, skinRows, tierRows, weaponNameRows] = await Promise.all([
+  const [agentRows, weaponRows, skinCounts, skinRows, tierRows, weaponNameRows, contracts] = await Promise.all([
     listPlayableAgents(),
     listWeapons(),
     countSkinsByWeapon(),
     listBrowsableSkins(),
     listContentTiers(),
     listWeaponsWithSkinCounts(),
+    // Only 88 rows, and `listContracts()` already shapes them for the card.
+    listContracts(),
   ]);
 
   const agents: AgentCardData[] = agentRows.map((a) => ({
@@ -76,9 +79,9 @@ export default async function FavouritesPage() {
             Your <span className="text-red">loadout</span>
           </>
         }
-        description="Every agent, weapon and skin you've starred. Saved in this browser — no account, no sign-in — and shareable with a single link."
+        description="Every agent, weapon, skin and contract you've starred. Saved in this browser — no account, no sign-in — and shareable with a single link."
       />
-      <FavouritesBoard agents={agents} weapons={weapons} skins={skins} tiers={tiers} weaponNames={weaponNames} />
+      <FavouritesBoard agents={agents} weapons={weapons} skins={skins} contracts={contracts} tiers={tiers} weaponNames={weaponNames} />
     </>
   );
 }

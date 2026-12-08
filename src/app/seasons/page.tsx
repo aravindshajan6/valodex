@@ -74,6 +74,7 @@ export default async function SeasonsPage() {
 
       <SeeAlso
         links={[
+          { href: "/contracts", label: "Contracts", hint: "Each act's battlepass, level by level" },
           { href: "/ranks", label: "Ranks", hint: "The competitive ladder, Iron to Radiant" },
           { href: "/gamemodes", label: "Game modes", hint: "Every queue and its rule overrides" },
         ]}

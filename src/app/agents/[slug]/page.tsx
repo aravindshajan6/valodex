@@ -10,7 +10,9 @@ import { AgentTitle } from "@/features/agents/AgentTitle";
 import { SquadStrip } from "@/features/agents/SquadStrip";
 import { toAbilityData } from "@/features/agents/abilities";
 import { agentPalette, heroGradient } from "@/features/agents/gradient";
+import { AgentRecruitment } from "@/features/contracts/AgentRecruitment";
 import { getAgentBySlug, getAgentNeighbors, listAgentIndex, listSquad } from "@/lib/queries/agents";
+import { getContractForAgent } from "@/lib/queries/contracts";
 import { t } from "@/lib/i18n";
 
 export const revalidate = 3600;
@@ -38,9 +40,10 @@ export default async function AgentPage({ params }: { params: Promise<{ slug: st
   const agent = await getAgentBySlug(slug);
   if (!agent || !agent.isPlayableCharacter) notFound();
 
-  const [squad, neighbors] = await Promise.all([
+  const [squad, neighbors, recruitment] = await Promise.all([
     agent.roleUuid ? listSquad(agent.roleUuid, agent.slug) : Promise.resolve([]),
     getAgentNeighbors(agent.slug),
+    getContractForAgent(agent.uuid),
   ]);
 
   const name = t(agent.displayName);
@@ -119,6 +122,9 @@ export default async function AgentPage({ params }: { params: Promise<{ slug: st
           </RevealGroup>
         </Container>
       </section>
+
+      {/* ----------------------------------------------------- RECRUITMENT */}
+      {recruitment && <AgentRecruitment agentName={name} contract={recruitment} />}
 
       {/* ----------------------------------------------------------- SQUAD */}
       {roleName && (
