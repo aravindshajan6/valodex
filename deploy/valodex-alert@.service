@@ -1,0 +1,19 @@
+[Unit]
+Description=Telegram alert for a failed unit (%i)
+# Deliberately no OnFailure= of its own: an alerter that alerts about itself
+# failing is a loop. valodex-alert exits 0 whatever happens and logs instead.
+
+[Service]
+Type=oneshot
+# `-` prefix: a missing file must not fail the unit, or the alert about the
+# original failure disappears too.
+EnvironmentFile=-/opt/valodex/.env
+ExecStart=/usr/local/bin/valodex-alert %i
+TimeoutStartSec=60
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+# Read-only is enough: it reads .env and the journal and writes only to its
+# own PrivateTmp.
+ProtectSystem=strict
+ProtectHome=true

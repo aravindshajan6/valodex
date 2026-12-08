@@ -45,26 +45,31 @@ the repo goes quiet (GitHub disables scheduled workflows after 60 days of inacti
 reads the token from the same `/opt/valodex/.env` that compose already feeds the container —
 so there is only ever one copy of it on the box.
 
-Three files in [`deploy/`](../deploy), kept byte-identical to what is installed:
+Five files in [`deploy/`](../deploy), kept byte-identical to what is installed:
 
 | file | installed as | role |
 |---|---|---|
 | `valodex-sync.sh` | `/usr/local/bin/valodex-sync` | makes the authenticated call, one log line per run |
 | `valodex-sync.service` | `/etc/systemd/system/` | one-shot; `EnvironmentFile=/opt/valodex/.env` |
-| `valodex-sync.timer` | `/etc/systemd/system/` | `00,06,12,18:17:00`, `Persistent=true` |
+| `valodex-sync.timer` | `/etc/systemd/system/` | `06:17:00` daily, `Persistent=true` |
+| `valodex-alert.sh` | `/usr/local/bin/valodex-alert` | posts a failure to Telegram |
+| `valodex-alert@.service` | `/etc/systemd/system/` | templated; `OnFailure=` target for any unit |
 
-`OnCalendar` is evaluated in the **host timezone**. The server runs IST, so those four runs
-are 18:47 / 00:47 / 06:47 / 12:47 UTC. `Persistent=true` means a run missed while the box
-was down happens once it is back.
+`OnCalendar` is evaluated in the **host timezone**. The server runs IST, so the daily run is
+00:47 UTC. `Persistent=true` means a run missed while the box was down happens once it is
+back. Riot ships a patch every few weeks and the endpoint skips when the upstream manifest
+has not moved, so once a day is ample; add more `OnCalendar=` lines if you want it tighter.
 
 **Install.** The repo is not checked out on the server — `/opt/valodex` holds only the
-compose file and `.env` — so copy the three files up, then install them:
+compose file and `.env` — so copy the files up, then install them:
 
 ```bash
-scp deploy/valodex-sync.* <server>:/tmp/
+scp deploy/valodex-sync.* deploy/valodex-alert.sh 'deploy/valodex-alert@.service' <server>:/tmp/
 ssh <server> '
-  sudo install -m 0755 /tmp/valodex-sync.sh /usr/local/bin/valodex-sync
-  sudo install -m 0644 /tmp/valodex-sync.service /tmp/valodex-sync.timer /etc/systemd/system/
+  sudo install -m 0755 /tmp/valodex-sync.sh  /usr/local/bin/valodex-sync
+  sudo install -m 0755 /tmp/valodex-alert.sh /usr/local/bin/valodex-alert
+  sudo install -m 0644 /tmp/valodex-sync.service /tmp/valodex-sync.timer \
+                       "/tmp/valodex-alert@.service" /etc/systemd/system/
   sudo systemctl daemon-reload
   sudo systemctl enable --now valodex-sync.timer'
 ```
@@ -92,6 +97,54 @@ monitor can tell them apart:
 
 Telling the two `503`s apart matters: one is permanent and one is not. Anything retryable
 gets three attempts, 20s apart.
+
+### When it fails, you hear about it
+
+A sync that quietly stops working is the whole problem this section exists to solve, so
+`valodex-sync.service` carries:
+
+```ini
+[Unit]
+OnFailure=valodex-alert@%n.service
+```
+
+systemd expands `%n` to the failing unit's own name, so one templated unit covers anything
+you point at it — add the same line to another service and it alerts for that too, no new
+files. `valodex-alert` reads `TG_TOKEN` and `TG_CHAT` from `/opt/valodex/.env` (the same two
+names the build workflow uses as repo secrets) and sends the unit name, the host, the exit
+code, a plain-English reading of it from the table above, and the last twelve journal lines.
+
+Two deliberate choices:
+
+- **It always exits 0.** An alerter that fails turns one failure into two and still tells
+  nobody, so problems go to the journal instead. A missing token logs a line and stops; it
+  does not mask the original failure.
+- **Nothing sensitive reaches the command line.** The token goes to curl in a config file on
+  stdin and the message body via `--data-urlencode text@file`, so neither shows up in `ps`
+  mid-request — and the log text needs no shell quoting or JSON escaping, which is what
+  usually breaks these scripts the first time a log line contains a quote or a `%`.
+
+Test it without breaking anything:
+
+```bash
+# 1. the alert path itself — sends a real message about the last sync run
+sudo systemctl start valodex-alert@valodex-sync.service
+journalctl -u valodex-alert@valodex-sync.service -n 10 --no-pager
+
+# 2. confirm the sync unit is actually wired to it
+systemctl show -p OnFailure valodex-sync.service
+#   -> OnFailure=valodex-alert@valodex-sync.service
+
+# 3. the trigger end to end, against a throwaway unit that just fails.
+#    NOTE: %n is NOT expanded in transient properties, so name the instance.
+sudo systemd-run --unit=valodex-alert-test \
+  --property='OnFailure=valodex-alert@valodex-alert-test.service' /bin/false
+journalctl -u valodex-alert-test.service -n 10 --no-pager   # "Triggering OnFailure="
+sudo systemctl reset-failed valodex-alert-test.service
+```
+
+If no message arrives, check `TG_TOKEN`/`TG_CHAT` are in `/opt/valodex/.env` and that the
+chat id is the one the bot can post to (a group id starts with `-100`).
 
 **Verifying the token.** Valodex publishes no port; it is reachable only through Traefik.
 So test over public HTTPS, not `localhost:3000`:
